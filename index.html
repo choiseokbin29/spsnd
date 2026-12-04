@@ -3,6 +3,8 @@
 <title>에너지AI 단선결선도</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#eef3f8;color:#122649;font:16px system-ui,sans-serif}header{display:flex;align-items:center;gap:14px;background:#081c43;color:white;padding:18px 5vw}header img{width:54px;border-radius:12px}h1{font-size:23px;margin:0}main{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr);gap:20px;padding:24px 5vw}aside,article{background:white;border:1px solid #d7e1ed;border-radius:16px;padding:20px}label{display:block;margin:15px 0}input,button{font:inherit}input{width:100%;padding:8px;margin-top:5px}button{border:0;background:#0751af;color:white;border-radius:8px;padding:9px 13px;cursor:pointer;margin:3px 0}button[aria-pressed=false]{background:#e7eef8;color:#122649}svg{display:block;width:100%;min-height:240px;background:#f5f9fe;border-radius:10px;margin-top:12px}p{line-height:1.5}details{margin-top:14px} @media(max-width:750px){main{grid-template-columns:1fr}}
+#exports{display:flex;flex-wrap:wrap;gap:6px;margin-top:16px}#printout{display:none}
+@media print{header,main{display:none}body{background:white;color:black}#printout{display:block}#printout section{break-inside:avoid}#printout section+section{break-before:page}#printout svg{min-height:0;height:auto}#printout ul{line-height:1.5}}
 </style>
 <header><img src="assets/single-line-diagram-icon.png" alt=""><h1>에너지AI 단선결선도</h1></header>
 <main><aside><h2>설계 입력</h2><label>설계 JSON<input id="file" type="file" accept=".json,application/json"></label><button id="sample">예제 열기</button>
@@ -13,10 +15,10 @@
 <button id="reset">중심 위치로 복원</button><p id="status" role="status"></p>
 <details><summary>지원 JSON 형식</summary><pre style="white-space:pre-wrap">{"siteType":"building","widthM":60,"heightM":30,"arrays":[{"x":10,"y":8},{"x":48,"y":21}]}</pre><p>siteType은 building 또는 land입니다. 외곽 크기와 어레이 중심 좌표를 미터로 입력합니다.</p></details></aside>
 <article><h2 id="title">도면 미리보기</h2><div><button id="single" aria-pressed="true">단선결선도</button> <button id="layout" aria-pressed="false">어레이 구성도</button></div>
-<p>중심 기준 최적 배치 · 개념도</p><svg id="drawing" viewBox="0 0 720 300" role="img" aria-label="태양광 설계 도면"></svg><div id="lengths"></div></article></main>
+<p>중심 기준 최적 배치 · 개념도</p><svg id="drawing" viewBox="0 0 720 300" role="img" aria-label="태양광 설계 도면"></svg><div id="lengths"></div><div id="exports"><button data-export="single">단선결선도 SVG</button><button data-export="layout">어레이 구성도 SVG</button><button data-export="csv">배선표 CSV</button><button data-export="print">두 도면 인쇄·PDF</button></div></article></main><div id="printout"></div>
 <script>
 const $=id=>document.getElementById(id);
-let data, mode='single';
+let data, mode='single', cableRows=[];
 const example={siteType:'building',widthM:60,heightM:30,arrays:[{x:10,y:8},{x:48,y:21}]};
 function setData(next){
  const {siteType,widthM,heightM,arrays}=next;
@@ -42,6 +44,7 @@ function label(x,y,value){shape('text',{x,y,fill:'#122649','font-size':15,'text-
 function render(){
  const {widthM:w,heightM:h,arrays}=data;
  const [x,y,dc,ac]=['ix','iy','dc','ac'].map(id=>$(id).valueAsNumber);
+ cableRows=[];
  $('drawing').replaceChildren();
  $('lengths').replaceChildren();
  if(![x,y,dc,ac].every(Number.isFinite)||x<0||x>w||y<0||y>h||dc<=0||ac<=0){
@@ -67,10 +70,15 @@ function render(){
   label(180,184,'DC '+dc+' mm²');
   label(360,184,'AC '+ac+' mm²');
  }
- const items=arrays.map((a,i)=>'A'+(i+1)+' → 인버터 · DC '+dc+' mm² · '+Math.hypot(x-a.x,y-a.y).toFixed(1)+' m');
- items.push('인버터 → 배전반 · AC '+ac+' mm² · '+(x===board.x&&y===board.y?'동일 기준점 · 실배선 길이 미입력':Math.hypot(x-board.x,y-board.y).toFixed(1)+' m'));
+ cableRows=arrays.map((a,i)=>['A'+(i+1),'인버터','DC',dc,Math.hypot(x-a.x,y-a.y).toFixed(1),'평면 직선']);
+ const samePoint=x===board.x&&y===board.y;
+ cableRows.push(['인버터','배전반','AC',ac,samePoint?'':Math.hypot(x-board.x,y-board.y).toFixed(1),samePoint?'동일 기준점 · 실배선 길이 미입력':'평면 직선']);
  const list=document.createElement('ul');
- items.forEach(value=>{const li=document.createElement('li');li.textContent=value;list.append(li);});
+ cableRows.forEach(([from,to,type,size,length,basis])=>{
+  const li=document.createElement('li');
+  li.textContent=from+' → '+to+' · '+type+' '+size+' mm² · '+(length===''?basis:length+' m');
+  list.append(li);
+ });
  const heading=document.createElement('p');heading.textContent='최적 배치 기준 산출 길이 (평면 직선)';
  $('lengths').append(heading,list);
 }
@@ -79,5 +87,67 @@ $('sample').onclick=()=>setData(example);
 $('reset').onclick=reset;
 ['ix','iy','dc','ac'].forEach(id=>$(id).oninput=render);
 ['single','layout'].forEach(id=>$(id).onclick=()=>{mode=id;$('single').setAttribute('aria-pressed',id==='single');$('layout').setAttribute('aria-pressed',id==='layout');render();});
+const drawingTitles={single:'단선결선도',layout:'어레이 구성도'};
+function snapshot(kind){
+ const previous=mode;
+ try{
+  mode=kind;
+  render();
+  const svg=$('drawing').cloneNode(true);
+  const title=document.createElementNS('http://www.w3.org/2000/svg','title');
+  title.textContent=drawingTitles[kind]+' · 중심 기준 최적 배치 · 개념도';
+  svg.prepend(title);
+  return svg;
+ }finally{
+  mode=previous;
+  render();
+ }
+}
+function download(name,content,type){
+ const url=URL.createObjectURL(new Blob([content],{type}));
+ const link=document.createElement('a');
+ link.href=url;
+ link.download=name;
+ link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+function exportDrawing(kind){
+ if(!cableRows.length){
+  $('status').textContent='전선 굵기와 인버터 좌표를 확인한 뒤 출력하세요.';
+  return;
+ }
+ if(kind==='csv'){
+  const rows=[['출발','도착','구분','전선 굵기 (mm²)','산출 길이 (m)','길이 기준'],...cableRows];
+  const csv=rows.map(row=>row.map(cell=>'"'+String(cell).replaceAll('"','""')+'"').join(',')).join('\r\n');
+  download('배선표.csv','\uFEFF'+csv,'text/csv;charset=utf-8');
+  return;
+ }
+ if(kind==='print'){
+  const output=$('printout');
+  output.replaceChildren();
+  Object.entries(drawingTitles).forEach(([key,name])=>{
+   const section=document.createElement('section');
+   const heading=document.createElement('h1');
+   heading.textContent=name;
+   const caption=document.createElement('p');
+   caption.textContent='중심 기준 최적 배치 · 개념도';
+   section.append(heading,caption,snapshot(key),$('lengths').cloneNode(true));
+   section.lastElementChild.removeAttribute('id');
+   section.querySelector('svg').removeAttribute('id');
+   output.append(section);
+  });
+  window.print();
+  return;
+ }
+ const svg=snapshot(kind);
+ svg.removeAttribute('id');
+ svg.setAttribute('width','720');
+ svg.setAttribute('height','300');
+ download(drawingTitles[kind]+'.svg',new XMLSerializer().serializeToString(svg),'image/svg+xml;charset=utf-8');
+}
+$('exports').addEventListener('click',event=>{
+ const kind=event.target.closest('button[data-export]')?.dataset.export;
+ if(kind)exportDrawing(kind);
+});
 setData(example);
 </script></html>
