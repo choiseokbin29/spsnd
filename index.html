@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>에너지AI 단선결선도</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eef3f8;color:#122649;font:16px system-ui,sans-serif}header{display:flex;align-items:center;gap:14px;background:#081c43;color:white;padding:18px 5vw}header img{width:54px;border-radius:12px}h1{font-size:23px;margin:0}main{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr);gap:20px;padding:24px 5vw}aside,article{background:white;border:1px solid #d7e1ed;border-radius:16px;padding:20px}label{display:block;margin:15px 0}input,button{font:inherit}input{width:100%;padding:8px;margin-top:5px}button{border:0;background:#0751af;color:white;border-radius:8px;padding:9px 13px;cursor:pointer;margin:3px 0}button[aria-pressed=false]{background:#e7eef8;color:#122649}svg{display:block;width:100%;min-height:240px;background:#f5f9fe;border-radius:10px;margin-top:12px}p{line-height:1.5}details{margin-top:14px} @media(max-width:750px){main{grid-template-columns:1fr}}
+</style>
+<header><img src="assets/single-line-diagram-icon.png" alt=""><h1>에너지AI 단선결선도</h1></header>
+<main><aside><h2>설계 입력</h2><label>설계 JSON<input id="file" type="file" accept=".json,application/json"></label><button id="sample">예제 열기</button>
+<label>DC 전선 굵기 (mm²)<input id="dc" type="number" min="0.01" step="any" value="6"></label>
+<label>AC 전선 굵기 (mm²)<input id="ac" type="number" min="0.01" step="any" value="70"></label>
+<label>인버터 X (m)<input id="ix" type="number" step="any"></label>
+<label>인버터 Y (m)<input id="iy" type="number" step="any"></label>
+<button id="reset">중심 위치로 복원</button><p id="status" role="status"></p>
+<details><summary>지원 JSON 형식</summary><pre style="white-space:pre-wrap">{"siteType":"building","widthM":60,"heightM":30,"arrays":[{"x":10,"y":8},{"x":48,"y":21}]}</pre><p>siteType은 building 또는 land입니다. 외곽 크기와 어레이 중심 좌표를 미터로 입력합니다.</p></details></aside>
+<article><h2 id="title">도면 미리보기</h2><div><button id="single" aria-pressed="true">단선결선도</button> <button id="layout" aria-pressed="false">어레이 구성도</button></div>
+<p>중심 기준 최적 배치 · 개념도</p><svg id="drawing" viewBox="0 0 720 300" role="img" aria-label="태양광 설계 도면"></svg><div id="lengths"></div></article></main>
+<script>
+const $=id=>document.getElementById(id);
+let data, mode='single';
+const example={siteType:'building',widthM:60,heightM:30,arrays:[{x:10,y:8},{x:48,y:21}]};
+function setData(next){
+ const {siteType,widthM,heightM,arrays}=next;
+ if(!['building','land'].includes(siteType)||![widthM,heightM].every(v=>Number.isFinite(v)&&v>0)||!Array.isArray(arrays)||!arrays.length||!arrays.every(a=>a&&Number.isFinite(a.x)&&Number.isFinite(a.y)&&a.x>=0&&a.x<=widthM&&a.y>=0&&a.y<=heightM))throw Error('설치 유형, 외곽 크기와 어레이 좌표를 확인하세요.');
+ data=next;
+ reset();
+}
+function reset(){
+ $('ix').value=data.widthM/2;
+ $('iy').value=data.heightM/2;
+ $('status').textContent=(data.siteType==='building'?'건물':'토지')+' 중심 기준';
+ render();
+}
+function shape(tag,attributes,label){
+ const el=document.createElementNS('http://www.w3.org/2000/svg',tag);
+ Object.entries(attributes).forEach(([key,value])=>el.setAttribute(key,value));
+ if(label)el.textContent=label;
+ $('drawing').append(el);
+}
+function line(x1,y1,x2,y2,color){shape('line',{x1,y1,x2,y2,stroke:color,'stroke-width':2});}
+function dot(x,y,fill){shape('circle',{cx:x,cy:y,r:7,fill});}
+function label(x,y,value){shape('text',{x,y,fill:'#122649','font-size':15,'text-anchor':'middle'},value);}
+function render(){
+ const {widthM:w,heightM:h,arrays}=data;
+ const [x,y,dc,ac]=['ix','iy','dc','ac'].map(id=>$(id).valueAsNumber);
+ $('drawing').replaceChildren();
+ $('lengths').replaceChildren();
+ if(![x,y,dc,ac].every(Number.isFinite)||x<0||x>w||y<0||y>h||dc<=0||ac<=0){
+  $('lengths').textContent='전선 굵기는 양수로, 인버터 좌표는 외곽 안으로 입력하세요.';
+  return;
+ }
+ const board={x:w/2,y:h/2};
+ if(mode==='layout'){
+  const scale=Math.min(620/w,220/h);
+  const left=(720-w*scale)/2, top=(300-h*scale)/2;
+  const px=v=>left+v*scale, py=v=>top+(h-v)*scale;
+  shape('rect',{x:left,y:top,width:w*scale,height:h*scale,fill:'#e4efff',stroke:'#91abd1'});
+  arrays.forEach((a,i)=>{line(px(a.x),py(a.y),px(x),py(y),'#0966c5');dot(px(a.x),py(a.y),'#0966c5');label(px(a.x),py(a.y)-10,'A'+(i+1));});
+  line(px(x),py(y),px(board.x),py(board.y),'#a76513');
+  dot(px(board.x),py(board.y),'#a76513');
+  dot(px(x),py(y),'#007b67');
+  label(px(x),py(y)+23,x===board.x&&y===board.y?'인버터·배전반':'인버터');
+  if(x!==board.x||y!==board.y)label(px(board.x),py(board.y)-12,'배전반');
+ }else{
+  const nodes=['어레이 '+arrays.length+'개','인버터','배전반','계량기'];
+  line(90,150,630,150,'#0966c5');
+  nodes.forEach((name,i)=>{const pos=90+i*180;dot(pos,150,'#0966c5');label(pos,126,name);});
+  label(180,184,'DC '+dc+' mm²');
+  label(360,184,'AC '+ac+' mm²');
+ }
+ const items=arrays.map((a,i)=>'A'+(i+1)+' → 인버터 · DC '+dc+' mm² · '+Math.hypot(x-a.x,y-a.y).toFixed(1)+' m');
+ items.push('인버터 → 배전반 · AC '+ac+' mm² · '+(x===board.x&&y===board.y?'동일 기준점 · 실배선 길이 미입력':Math.hypot(x-board.x,y-board.y).toFixed(1)+' m'));
+ const list=document.createElement('ul');
+ items.forEach(value=>{const li=document.createElement('li');li.textContent=value;list.append(li);});
+ const heading=document.createElement('p');heading.textContent='최적 배치 기준 산출 길이 (평면 직선)';
+ $('lengths').append(heading,list);
+}
+$('file').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{setData(JSON.parse(await file.text()));}catch(error){$('status').textContent='불러오지 못했습니다. '+error.message;}};
+$('sample').onclick=()=>setData(example);
+$('reset').onclick=reset;
+['ix','iy','dc','ac'].forEach(id=>$(id).oninput=render);
+['single','layout'].forEach(id=>$(id).onclick=()=>{mode=id;$('single').setAttribute('aria-pressed',id==='single');$('layout').setAttribute('aria-pressed',id==='layout');render();});
+setData(example);
+</script></html>
