@@ -15,7 +15,7 @@
 <button id="reset">중심 위치로 복원</button><p id="status" role="status"></p>
 <details><summary>지원 JSON 형식</summary><pre style="white-space:pre-wrap">{"siteType":"building","widthM":60,"heightM":30,"arrays":[{"x":10,"y":8},{"x":48,"y":21}]}</pre><p>siteType은 building 또는 land입니다. 외곽 크기와 어레이 중심 좌표를 미터로 입력합니다.</p></details></aside>
 <article><h2 id="title">도면 미리보기</h2><div><button id="single" aria-pressed="true">단선결선도</button> <button id="layout" aria-pressed="false">어레이 구성도</button></div>
-<p>중심 기준 최적 배치 · 개념도</p><svg id="drawing" viewBox="0 0 720 300" role="img" aria-label="태양광 설계 도면"></svg><div id="lengths"></div><div id="exports"><button data-export="single">단선결선도 SVG</button><button data-export="layout">어레이 구성도 SVG</button><button data-export="csv">배선표 CSV</button><button data-export="print">두 도면 인쇄·PDF</button></div></article></main><div id="printout"></div>
+<p>중심 기준 최적 배치 · 개념도</p><svg id="drawing" viewBox="0 0 720 300" role="img" aria-label="태양광 설계 도면"></svg><div id="lengths"></div><div id="exports"><button data-export="single">단선결선도 SVG</button><button data-export="layout">어레이 구성도 SVG</button><button data-export="csv">배선표 CSV</button><button data-export="zip">태행서 첨부 ZIP</button><button data-export="print">두 도면 인쇄·PDF</button></div></article></main><div id="printout"></div>
 <script>
 const $=id=>document.getElementById(id);
 let data, mode='single', cableRows=[];
@@ -23,8 +23,17 @@ const example={siteType:'building',widthM:60,heightM:30,arrays:[{x:10,y:8},{x:48
 function setData(next){
  const {siteType,widthM,heightM,arrays}=next;
  if(!['building','land'].includes(siteType)||![widthM,heightM].every(v=>Number.isFinite(v)&&v>0)||!Array.isArray(arrays)||!arrays.length||!arrays.every(a=>a&&Number.isFinite(a.x)&&Number.isFinite(a.y)&&a.x>=0&&a.x<=widthM&&a.y>=0&&a.y<=heightM))throw Error('설치 유형, 외곽 크기와 어레이 좌표를 확인하세요.');
+ const settings=next.drawingSettings;
+ if(settings&&(![settings.dc,settings.ac].every(v=>Number.isFinite(v)&&v>0)||!Number.isFinite(settings.inverterX)||!Number.isFinite(settings.inverterY)||settings.inverterX<0||settings.inverterX>widthM||settings.inverterY<0||settings.inverterY>heightM))throw Error('저장된 전선 굵기와 인버터 좌표를 확인하세요.');
  data=next;
  reset();
+ if(settings){
+  $('dc').value=settings.dc;
+  $('ac').value=settings.ac;
+  $('ix').value=settings.inverterX;
+  $('iy').value=settings.inverterY;
+  render();
+ }
 }
 function reset(){
  $('ix').value=data.widthM/2;
@@ -117,9 +126,18 @@ function exportDrawing(kind){
   return;
  }
  if(kind==='csv'){
-  const rows=[['출발','도착','구분','전선 굵기 (mm²)','산출 길이 (m)','길이 기준'],...cableRows];
-  const csv=rows.map(row=>row.map(cell=>'"'+String(cell).replaceAll('"','""')+'"').join(',')).join('\r\n');
-  download('배선표.csv','\uFEFF'+csv,'text/csv;charset=utf-8');
+  download('배선표.csv',cableCsv(),'text/csv;charset=utf-8');
+  return;
+ }
+ if(kind==='zip'){
+  const design={...data,drawingSettings:{dc:$('dc').valueAsNumber,ac:$('ac').valueAsNumber,inverterX:$('ix').valueAsNumber,inverterY:$('iy').valueAsNumber}};
+  const files=[
+   ['single-line-diagram.svg',svgText('single')],
+   ['array-layout.svg',svgText('layout')],
+   ['cable-schedule.csv',cableCsv()],
+   ['design.json',JSON.stringify(design,null,2)]
+  ];
+  download('태행서_전기도면.zip',zipFiles(files),'application/zip');
   return;
  }
  if(kind==='print'){
@@ -139,11 +157,67 @@ function exportDrawing(kind){
   window.print();
   return;
  }
+ download(drawingTitles[kind]+'.svg',svgText(kind),'image/svg+xml;charset=utf-8');
+}
+function svgText(kind){
  const svg=snapshot(kind);
  svg.removeAttribute('id');
  svg.setAttribute('width','720');
  svg.setAttribute('height','300');
- download(drawingTitles[kind]+'.svg',new XMLSerializer().serializeToString(svg),'image/svg+xml;charset=utf-8');
+ return new XMLSerializer().serializeToString(svg);
+}
+function cableCsv(){
+ const rows=[['출발','도착','구분','전선 굵기 (mm²)','산출 길이 (m)','길이 기준'],...cableRows];
+ return '\uFEFF'+rows.map(row=>row.map(cell=>'"'+String(cell).replaceAll('"','""')+'"').join(',')).join('\r\n');
+}
+function crc32(bytes){
+ let crc=0xffffffff;
+ for(const byte of bytes){
+  crc^=byte;
+  for(let bit=0;bit<8;bit++)crc=(crc>>>1)^(0xedb88320&-(crc&1));
+ }
+ return (crc^0xffffffff)>>>0;
+}
+function zipFiles(files){
+ const encoder=new TextEncoder();
+ const localParts=[], directoryParts=[];
+ let offset=0, directorySize=0;
+ for(const [name,content] of files){
+  const filename=encoder.encode(name), bytes=encoder.encode(content);
+  const checksum=crc32(bytes);
+  // ZIP store method. Headers use little-endian integers and a UTF-8 filename flag.
+  const local=new DataView(new ArrayBuffer(30));
+  const entry=new DataView(new ArrayBuffer(46));
+  local.setUint32(0,0x04034b50,true);
+  local.setUint16(4,20,true);
+  local.setUint16(6,0x0800,true);
+  local.setUint16(12,0x0021,true);
+  local.setUint32(14,checksum,true);
+  local.setUint32(18,bytes.length,true);
+  local.setUint32(22,bytes.length,true);
+  local.setUint16(26,filename.length,true);
+  entry.setUint32(0,0x02014b50,true);
+  entry.setUint16(4,20,true);
+  entry.setUint16(6,20,true);
+  entry.setUint16(8,0x0800,true);
+  entry.setUint16(14,0x0021,true);
+  entry.setUint32(16,checksum,true);
+  entry.setUint32(20,bytes.length,true);
+  entry.setUint32(24,bytes.length,true);
+  entry.setUint16(28,filename.length,true);
+  entry.setUint32(42,offset,true);
+  localParts.push(local.buffer,filename,bytes);
+  directoryParts.push(entry.buffer,filename);
+  offset+=local.byteLength+filename.length+bytes.length;
+  directorySize+=entry.byteLength+filename.length;
+ }
+ const end=new DataView(new ArrayBuffer(22));
+ end.setUint32(0,0x06054b50,true);
+ end.setUint16(8,files.length,true);
+ end.setUint16(10,files.length,true);
+ end.setUint32(12,directorySize,true);
+ end.setUint32(16,offset,true);
+ return new Blob([...localParts,...directoryParts,end.buffer],{type:'application/zip'});
 }
 $('exports').addEventListener('click',event=>{
  const kind=event.target.closest('button[data-export]')?.dataset.export;
